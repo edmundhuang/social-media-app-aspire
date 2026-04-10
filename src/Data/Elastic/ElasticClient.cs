@@ -32,7 +32,7 @@ public class ElasticClient(ElasticsearchClient client)
                         })
                     );
 
-                s.Index(PostIndex).From(0).Size(10).Query(query);
+                s.Indices(PostIndex).From(0).Size(10).Query(query);
             },
             cancellationToken
         );
@@ -47,28 +47,28 @@ public class ElasticClient(ElasticsearchClient client)
         CancellationToken cancellationToken = default
     )
     {
-        const string Key = "user_likes";
+        const string userLikesKey = "user_likes";
 
         var aggregationResponse = await client.SearchAsync<IndexedLike>(
             s =>
-                s.Index(LikeIndex)
+                s.Indices(LikeIndex)
                     .Size(0)
                     .Query(q =>
                     {
-                        if (request.start.HasValue && request.end.HasValue)
+                        if (request.Start.HasValue && request.End.HasValue)
                         {
                             q.Range(r =>
-                                r.DateRange(d =>
+                                r.Date(d =>
                                 {
                                     d.Gte(
-                                        request.start.Value.ToString(
+                                        request.Start.Value.ToString(
                                             "yyyy-MM-dd",
                                             CultureInfo.InvariantCulture
                                         )
                                     );
 
                                     d.Lte(
-                                        request.end.Value.ToString(
+                                        request.End.Value.ToString(
                                             "yyyy-MM-dd",
                                             CultureInfo.InvariantCulture
                                         )
@@ -82,15 +82,11 @@ public class ElasticClient(ElasticsearchClient client)
                         }
                     })
                     .Aggregations(a =>
-                    {
-                        ;
                         a.Add(
-                            Key,
+                            userLikesKey,
                             t => t.Terms(f => f.Field(f => f.AuthorId).Size(5))
-                        );
-
-                        return a;
-                    }),
+                        )
+                    ),
             cancellationToken
         );
 
@@ -101,7 +97,7 @@ public class ElasticClient(ElasticsearchClient client)
         if (
             aggregationResponse.Aggregations is not null
             && aggregationResponse.Aggregations.TryGetValue(
-                Key,
+                userLikesKey,
                 out var likesByUser
             )
             && likesByUser is LongTermsAggregate likesByUserAggregate
@@ -117,8 +113,8 @@ public class ElasticClient(ElasticsearchClient client)
     }
 
     public record AnalyticsRequest(
-        DateTimeOffset? start = default,
-        DateTimeOffset? end = default
+        DateTimeOffset? Start = default,
+        DateTimeOffset? End = default
     );
 
     public record AnalyticsResponse(Dictionary<long, long> Leaderboard);
@@ -130,8 +126,8 @@ public class ElasticClient(ElasticsearchClient client)
     {
         var indexResponse = await client.IndexAsync(
             post,
-            index: PostIndex,
-            cancellationToken: cancellationToken
+            i => i.Index(PostIndex),
+            cancellationToken
         );
 
         EnsureSuccess(indexResponse);
@@ -144,8 +140,8 @@ public class ElasticClient(ElasticsearchClient client)
     {
         var indexResponse = await client.IndexAsync(
             like,
-            index: LikeIndex,
-            cancellationToken: cancellationToken
+            i => i.Index(LikeIndex),
+            cancellationToken
         );
 
         EnsureSuccess(indexResponse);
@@ -207,25 +203,25 @@ public class ElasticClient(ElasticsearchClient client)
 
     public async Task SetupAsync(CancellationToken cancellationToken = default)
     {
-        await EnsureIndex(client, PostIndex, cancellationToken);
-        await EnsureIndex(client, LikeIndex, cancellationToken);
+        await EnsureIndex<IndexedPost>(client, PostIndex, cancellationToken);
+        await EnsureIndex<IndexedLike>(client, LikeIndex, cancellationToken);
     }
 
-    private static async Task EnsureIndex(
+    private static async Task EnsureIndex<TDocument>(
         ElasticsearchClient client,
-        string postIndex,
+        string indexName,
         CancellationToken cancellationToken
     )
     {
         var indexExistsResponse = await client.Indices.ExistsAsync(
-            postIndex,
+            indexName,
             cancellationToken
         );
 
         if (!indexExistsResponse.Exists)
         {
-            await client.Indices.CreateAsync<IndexedPost>(
-                postIndex,
+            await client.Indices.CreateAsync<TDocument>(
+                c => c.Index(indexName),
                 cancellationToken
             );
         }
@@ -235,7 +231,7 @@ public class ElasticClient(ElasticsearchClient client)
     {
         if (!response.IsSuccess())
         {
-            throw new Exception(
+            throw new InvalidOperationException(
                 $"Failed to index document: {response.DebugInformation}"
             );
         }
